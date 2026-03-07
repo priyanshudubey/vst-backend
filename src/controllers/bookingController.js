@@ -26,9 +26,7 @@ exports.createBooking = async (req, res) => {
 
     let grandTotal = 0;
 
-    // 1. Calculate Totals (BUT DO NOT DEDUCT STOCK)
     for (const item of items) {
-      // Optional: You can still check if product exists, but don't lock/deduct
       const [productRows] = await connection.query(
         "SELECT id FROM products WHERE id = ?",
         [item.product_id],
@@ -38,13 +36,9 @@ exports.createBooking = async (req, res) => {
         throw new Error(`Product ID ${item.product_id} not found`);
       }
 
-      // We removed the "Insufficient Stock" check here because you might
-      // book an order today for stock arriving tomorrow.
-
       grandTotal += parseFloat(item.quantity_tons) * parseFloat(item.rate);
     }
 
-    // 2. Create Booking Record
     const [bookingResult] = await connection.query(
       `INSERT INTO bookings 
         (vendor_id, created_by_user_id, booking_date, total_amount, gst_type, freight_type, processing_state, dispatched_from, status) 
@@ -63,7 +57,6 @@ exports.createBooking = async (req, res) => {
 
     const bookingId = bookingResult.insertId;
 
-    // 3. Save Items Only (NO STOCK DEDUCTION)
     for (const item of items) {
       await connection.query(
         "INSERT INTO booking_items (booking_id, product_id, quantity_tons, rate_per_ton) VALUES (?, ?, ?, ?)",
@@ -79,7 +72,11 @@ exports.createBooking = async (req, res) => {
       total_amount: grandTotal,
     });
   } catch (error) {
-    await connection.rollback();
+    try {
+      await connection.rollback();
+    } catch (rollbackError) {
+      console.error("Rollback Error:", rollbackError);
+    }
     console.error("Booking Error:", error);
     res.status(500).json({ message: error.message || "Server error" });
   } finally {
